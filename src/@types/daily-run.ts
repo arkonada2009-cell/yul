@@ -1,5 +1,6 @@
 import type { AbilityId } from "#enums/ability-id";
 import type { BiomeId } from "#enums/biome-id";
+import type { BiomePoolTier } from "#enums/biome-pool-tier";
 import type { Nature } from "#enums/nature";
 import type { SpeciesId } from "#enums/species-id";
 import type { Variant } from "#sprites/variant";
@@ -40,6 +41,28 @@ export interface DailySeedBoss {
 }
 
 /**
+ * Configuration for a custom daily run forced wave.
+ * @example
+ * ```ts
+ * const forcedWave: DailyForcedWave = {
+ *   waveIndex: 7,
+ *   speciesId: SpeciesId.MEW,
+ * };
+ * ```
+ */
+export type DailyForcedWave =
+  | {
+      waveIndex: number;
+      speciesId: SpeciesId;
+      tier?: never;
+    }
+  | {
+      waveIndex: number;
+      tier: BiomePoolTier;
+      speciesId?: never;
+    };
+
+/**
  * Configuration for a custom daily run seed.
  * @privateRemarks
  * When updating this interface, also update:
@@ -51,6 +74,7 @@ export interface CustomDailyRunConfig {
   biome?: BiomeId;
   luck?: number;
   startingMoney?: number;
+  forcedWaves?: DailyForcedWave[];
   /** The actual seed used for the daily run. */
   seed: string;
 }
@@ -61,5 +85,6 @@ export interface CustomDailyRunConfig {
 export interface SerializedDailyRunConfig {
   boss?: DailySeedBoss;
   luck?: number;
+  forcedWaves?: DailyForcedWave[];
   seed: string;
 }

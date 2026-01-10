@@ -10,11 +10,23 @@ import { Ajv } from "ajv";
 import chalk from "chalk";
 import customDailyRunSchema from "../../../src/data/daily-seed/schema.json" with { type: "json" };
 import { toTitleCase, toUpperSnakeCase } from "../../helpers/casing.js";
-import { BIOMES } from "../constants.js";
+import { BIOME_POOL_TIERS, BIOMES } from "../constants.js";
+import { promptSpeciesId } from "./pokemon.js";
+
+/**
+ * @typedef {{
+ *   waveIndex: number,
+ *   speciesId: number,
+ * } | {
+ *   waveIndex: number,
+ *   tier: number,
+ * }} ForcedWaveConfig
+ */
 
 const ajv = new Ajv({
   allErrors: true,
 });
+
 /**
  * The validator for the {@linkcode CustomDailyRunConfig}.
  */
@@ -110,4 +122,61 @@ export async function promptSeed() {
       return true;
     },
   });
+}
+
+/**
+ * Prompt the user to enter a list of forced waves.
+ * @returns {Promise<ForcedWaveConfig[] | undefined>} A Promise that resolves with the list of forced waves.
+ */
+export async function promptForcedWaves() {
+  /** @type {ForcedWaveConfig[]} */
+  const forcedWaves = [];
+
+  async function addForcedWave() {
+    const waveIndex = await number({
+      message: "Please enter the wave to force.\nPressing ENTER will end the prompt early.",
+      min: 1,
+      max: 49,
+      validate: value => {
+        if (forcedWaves.some(wave => wave.waveIndex === value)) {
+          return chalk.red.bold("Wave already forced!");
+        }
+        return true;
+      },
+    });
+    if (!waveIndex) {
+      return;
+    }
+    /** @type {"Species" | "Tier"} */
+    const type = await select({
+      message: "Please select the type of wave to force.",
+      choices: ["Species", "Tier"],
+    });
+    switch (type) {
+      case "Species": {
+        const speciesId = await promptSpeciesId();
+        forcedWaves.push({ waveIndex, speciesId });
+        break;
+      }
+      case "Tier": {
+        const poolTier = await select({
+          message: "Please select the pool tier to force.",
+          choices: [...Object.keys(BIOME_POOL_TIERS).map(toTitleCase)],
+          pageSize: 10,
+        });
+        forcedWaves.push({
+          waveIndex,
+          tier: BIOME_POOL_TIERS[/** @type {keyof typeof BIOME_POOL_TIERS} */ (toUpperSnakeCase(poolTier))],
+        });
+        break;
+      }
+    }
+    await addForcedWave();
+  }
+
+  await addForcedWave();
+  if (forcedWaves.length === 0) {
+    return;
+  }
+  return forcedWaves;
 }
