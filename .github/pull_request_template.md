@@ -29,7 +29,13 @@ The screenshot/video section is mandatory if you made any visual changes (such a
 -->
 
 ## What are the changes the user will see?
-<!-- Summarize what are the changes from a user perspective on the application -->
+<!--
+Summarize what are the changes from a user perspective on the application.
+Try to keep it short and concise.
+Additional details can be provided below the cutoff if needed.
+-->
+
+## <!-- Changelog cutoff (DO NOT REMOVE) -->
 
 ## Why am I making these changes?
 <!--
