@@ -50,6 +50,7 @@ import { BerryModifierType } from "#modifiers/modifier-type";
 import { applyMoveAttrs } from "#moves/apply-attrs";
 import { noAbilityTypeOverrideMoves } from "#moves/invalid-moves";
 import type { Move } from "#moves/move";
+import { failIfDampCondition } from "#moves/move-condition";
 import type { PokemonMove } from "#moves/pokemon-move";
 import type { StatStageChangePhase } from "#phases/stat-stage-change-phase";
 import type {
@@ -1952,8 +1953,11 @@ may not modify the type of apply's parameter to an interface that introduces new
 or changes the type of existing fields.
 */
 export abstract class VariableMovePowerAbAttr extends PreAttackAbAttr {
+  /** Whether to skip this attribute's application during moveset generation */
+  protected readonly skipDuringMovesetGen: boolean = false;
+
   override canApply(_params: Closed<PreAttackModifyPowerAbAttrParams>): boolean {
-    return true;
+    return !this.skipDuringMovesetGen || globalScene.movesetGenInProgress;
   }
   override apply(_params: Closed<PreAttackModifyPowerAbAttrParams>): void {}
 }
@@ -1968,8 +1972,11 @@ export class MovePowerBoostAbAttr extends VariableMovePowerAbAttr {
     this.powerMultiplier = powerMultiplier;
   }
 
-  override canApply({ pokemon, opponent, move }: PreAttackModifyPowerAbAttrParams): boolean {
-    return this.condition(pokemon, opponent, move);
+  override canApply(params: PreAttackModifyPowerAbAttrParams): boolean {
+    return (
+      (!this.skipDuringMovesetGen || globalScene.movesetGenInProgress)
+      && this.condition(params.pokemon, params.opponent, params.move)
+    );
   }
 
   override apply({ power }: PreAttackModifyPowerAbAttrParams): void {
@@ -1978,12 +1985,18 @@ export class MovePowerBoostAbAttr extends VariableMovePowerAbAttr {
 }
 
 export class MoveTypePowerBoostAbAttr extends MovePowerBoostAbAttr {
-  constructor(boostedType: PokemonType, powerMultiplier?: number) {
+  // Need to use declare here to override the parent class's property, allows for modification in subclass' constructor
+  protected declare readonly skipDuringMovesetGen: boolean;
+  constructor(boostedType: PokemonType, powerMultiplier?: number, skipDuringMovesetGen?: boolean) {
     super((pokemon, _defender, move) => pokemon?.getMoveType(move) === boostedType, powerMultiplier || 1.5, false);
+    if (skipDuringMovesetGen != null) {
+      this.skipDuringMovesetGen = skipDuringMovesetGen;
+    }
   }
 }
 
 export class LowHpMoveTypePowerBoostAbAttr extends MoveTypePowerBoostAbAttr {
+  protected override readonly skipDuringMovesetGen = true;
   // biome-ignore lint/complexity/noUselessConstructor: Changes the constructor params
   constructor(boostedType: PokemonType) {
     super(boostedType);
@@ -1991,31 +2004,6 @@ export class LowHpMoveTypePowerBoostAbAttr extends MoveTypePowerBoostAbAttr {
 
   getCondition(): AbAttrCondition {
     return pokemon => pokemon.getHpRatio() <= 0.33;
-  }
-}
-
-/**
- * Abilities which cause a variable amount of power increase.
- */
-export class VariableMovePowerBoostAbAttr extends VariableMovePowerAbAttr {
-  private readonly mult: (user: Pokemon, target: Pokemon, move: Move) => number;
-
-  /**
-   * @param mult - A function which takes the user, target, and move, and returns the power multiplier. 1 means no multiplier.
-   * @param showAbility - Whether to show the ability when it activates.
-   */
-  constructor(mult: (user: Pokemon, target: Pokemon, move: Move) => number, showAbility = true) {
-    super(showAbility);
-    this.mult = mult;
-  }
-
-  override canApply({ pokemon, opponent, move }: PreAttackModifyPowerAbAttrParams): boolean {
-    return this.mult(pokemon, opponent, move) !== 1;
-  }
-
-  override apply({ pokemon, opponent, move, power }: PreAttackModifyPowerAbAttrParams): void {
-    const multiplier = this.mult(pokemon, opponent, move);
-    power.value *= multiplier;
   }
 }
 
@@ -5811,10 +5799,6 @@ export class MoveAbilityBypassAbAttr extends AbAttr {
   }
 }
 
-export class AlwaysHitAbAttr extends AbAttr {
-  private declare readonly _: never;
-}
-
 /** Attribute for abilities that allow moves that make contact to ignore protection (i.e. Unseen Fist) */
 export class IgnoreProtectOnContactAbAttr extends AbAttr {
   private declare readonly _: never;
@@ -6444,6 +6428,93 @@ class ForceSwitchOutHelper {
 }
 
 /**
+ * Parameters for ability attributes that modify move stats during AI move generation.
+ *
+ * Ability attributes should modify the parameters here to indicate
+ *
+ * @see {@linkcode AiMovegenMoveStatsAbAttr}
+ */
+export interface AiMovegenMoveStatsAbAttrParams extends AbAttrBaseParams {
+  /** Multiplier for move power*/
+  powerMult: NumberHolder;
+  /** Multiplier for move accuracy */
+  accMult: NumberHolder;
+  /** The move being evaluated */
+  move: Move;
+  /** True if the move does not charge due to the ability */
+  instantCharge: BooleanHolder;
+
+  /**
+   * Indicate the multi-hit move power check should be skipped.
+   * @privateRemarks
+   * Used for skill link
+   */
+  maxMultiHit: BooleanHolder;
+}
+
+/**
+ * Ability attribute for modifying move stats during AI move generation.
+ * Modifies the power and accuracy multiplier of the move, agnostic of the move's target.
+ *
+ * ⚠️ Should not be added to moves that already have any `VariableMovePowerAbAttr`
+ *
+ * @remarks
+ * Meant to be used for things like Drizzle (which gives water moves a 1.5x power boost)
+ * or things like compound eyes / victory star (which are treated as increasing move accuracy).
+ *
+ * @see {@linkcode AiMovegenMoveStatsAbAttrParams}
+ */
+class AiMovegenMoveStatsAbAttr extends AbAttr {
+  protected readonly effect: (params: AiMovegenMoveStatsAbAttrParams) => void;
+  constructor(effect: (params: AiMovegenMoveStatsAbAttrParams) => void) {
+    super(false);
+    this.effect = effect;
+  }
+
+  override canApply(_params: AiMovegenMoveStatsAbAttrParams): boolean {
+    return globalScene.movesetGenInProgress;
+  }
+  override apply(params: AiMovegenMoveStatsAbAttrParams): void {
+    this.effect(params);
+  }
+}
+
+/**
+ * Used for NoGuard.
+ */
+export class AlwaysHitAbAttr extends AiMovegenMoveStatsAbAttr {
+  constructor() {
+    super(({ accMult }: AiMovegenMoveStatsAbAttrParams) => {
+      accMult.value = Number.POSITIVE_INFINITY;
+    });
+  }
+}
+
+/**
+ * Ability attribute for the terrain-summoning abilities that modifies the base power of matching types
+ */
+class SummonTerrainAiMovegenMoveStatsAbAttr extends AiMovegenMoveStatsAbAttr {
+  /**
+   *
+   * @param moveType - Moves with this type will have power boosted during moveset gen
+   * @param boostedMove - A tuple containing the move ID and a multiplier for its power
+   */
+  constructor(moveType: PokemonType, boostedMove?: [boostedMove: MoveId, boostAmount: number]) {
+    super(({ pokemon, move, powerMult }: AiMovegenMoveStatsAbAttrParams) => {
+      if (pokemon.hasAbility(AbilityId.LEVITATE) || pokemon.isOfType(PokemonType.FLYING)) {
+        return;
+      }
+      if (move.type === moveType) {
+        powerMult.value *= 1.3;
+      }
+      if (boostedMove && move.id === boostedMove[0]) {
+        powerMult.value *= boostedMove[1];
+      }
+    });
+  }
+}
+
+/**
  * Calculates the amount of recovery from the Shell Bell item.
  *
  * If the Pokémon is holding a Shell Bell, this function computes the amount of health
@@ -6617,7 +6688,6 @@ const AbilityAttrs = Object.freeze({
   MovePowerBoostAbAttr,
   MoveTypePowerBoostAbAttr,
   LowHpMoveTypePowerBoostAbAttr,
-  VariableMovePowerBoostAbAttr,
   FieldMovePowerBoostAbAttr,
   PreAttackFieldMoveTypePowerBoostAbAttr,
   FieldMoveTypePowerBoostAbAttr,
@@ -6778,6 +6848,8 @@ const AbilityAttrs = Object.freeze({
   TerrainEventTypeChangeAbAttr,
   PostDamageAbAttr,
   PostDamageForceSwitchAbAttr,
+  AiMovegenMoveStatsAbAttr,
+  SummonTerrainAiMovegenMoveStatsAbAttr,
 });
 
 /**
@@ -6806,6 +6878,61 @@ function getPokemonWithWeatherBasedForms() {
     );
 }
 
+/**
+ * DRY implementation for the AIMovegenMoveStatsAbAttr effect of harsh-sunlight summoning abilities.
+ * @param __namedParameters.move - Needed for proper typedoc rendering
+ */
+function drizzleAiMovegenEffect({ move, powerMult, accMult }: AiMovegenMoveStatsAbAttrParams) {
+  if (move.id === MoveId.WEATHER_BALL) {
+    // double power plus weather boost
+    powerMult.value *= 3;
+    return;
+  }
+  switch (move.type) {
+    case PokemonType.FIRE:
+      powerMult.value *= 0.5;
+      break;
+    case PokemonType.WATER:
+      powerMult.value *= 1.5;
+      break;
+  }
+  if (move.hasAttr("ThunderAccuracyAttr") || move.hasAttr("StormAccuracyAttr")) {
+    accMult.value = Number.POSITIVE_INFINITY;
+  }
+  if (move.hasAttr("AntiSunlightPowerDecreaseAttr")) {
+    powerMult.value *= 0.5;
+  }
+}
+
+/**
+ * DRY implementation for the AIMovegenMoveStatsAbAttr effect of harsh-sunlight summoning abilities
+ * @param __namedParameters.move - Needed for proper typedoc rendering
+ */
+function draughtAiMovegenEffect({ move, powerMult, accMult, instantCharge }: AiMovegenMoveStatsAbAttrParams) {
+  if (move.id === MoveId.WEATHER_BALL) {
+    // double power in addition to weather boost
+    powerMult.value *= 3;
+    return;
+  }
+
+  if (move.id === MoveId.HYDRO_STEAM || move.type === PokemonType.FIRE) {
+    powerMult.value *= 1.5;
+  } else if (move.type === PokemonType.WATER) {
+    powerMult.value *= 0.5;
+  }
+
+  if (move.hasAttr("ThunderAccuracyAttr")) {
+    accMult.value *= 0.5;
+  }
+
+  if (
+    move.isChargingMove()
+    && move.getChargeAttrs("WeatherInstantChargeAttr").some(attr => attr.weatherTypes.includes(WeatherType.SUNNY))
+  ) {
+    instantCharge.value = true;
+  }
+}
+
 // biome-ignore format: prevent biome from removing the newlines (e.g. prevent `new Ability(...).attr(...)`)
 export function initAbilities() {
   (allAbilities as Ability[]).push(
@@ -6816,6 +6943,7 @@ export function initAbilities() {
     new AbBuilder(AbilityId.DRIZZLE, 3)
       .attr(PostSummonWeatherChangeAbAttr, WeatherType.RAIN)
       .attr(PostBiomeChangeWeatherChangeAbAttr, WeatherType.RAIN)
+      .attr(AiMovegenMoveStatsAbAttr, drizzleAiMovegenEffect)
       .build(),
     new AbBuilder(AbilityId.SPEED_BOOST, 3)
       .attr(SpeedBoostAbAttr)
@@ -6831,6 +6959,11 @@ export function initAbilities() {
       .build(),
     new AbBuilder(AbilityId.DAMP, 3)
       .attr(FieldPreventExplosiveMovesAbAttr)
+      .attr(AiMovegenMoveStatsAbAttr, (params) => {
+        if (params.move.hasCondition(failIfDampCondition)) {
+          params.powerMult.value = 0;
+        }
+      })
       .ignorable()
       .build(),
     new AbBuilder(AbilityId.LIMBER, 3)
@@ -6871,6 +7004,11 @@ export function initAbilities() {
       .build(),
     new AbBuilder(AbilityId.COMPOUND_EYES, 3)
       .attr(StatMultiplierAbAttr, Stat.ACC, 1.3)
+      .attr(AiMovegenMoveStatsAbAttr,
+        (params) => {
+          params.accMult.value *= 1.3;
+        }
+      )
       .build(),
     new AbBuilder(AbilityId.INSOMNIA, 3)
       .attr(StatusEffectImmunityAbAttr, StatusEffect.SLEEP)
@@ -7001,6 +7139,27 @@ export function initAbilities() {
     new AbBuilder(AbilityId.SAND_STREAM, 3)
       .attr(PostSummonWeatherChangeAbAttr, WeatherType.SANDSTORM)
       .attr(PostBiomeChangeWeatherChangeAbAttr, WeatherType.SANDSTORM)
+      .attr(AiMovegenMoveStatsAbAttr, ({pokemon, move, powerMult, instantCharge}) => {
+        if (move.id === MoveId.WEATHER_BALL) {
+          powerMult.value *= 2;
+            return;
+          }
+        if (move.hasAttr("AntiSunlightPowerDecreaseAttr")) {
+          powerMult.value *= 0.5;
+        }
+        if (
+          pokemon.hasAbility(AbilityId.SAND_FORCE)
+          && [PokemonType.ROCK, PokemonType.GROUND, PokemonType.STEEL].includes(move.type)
+        ) {
+          powerMult.value *= 1.3;
+        }
+        if (
+          move.isChargingMove()
+          && move.getChargeAttrs("WeatherInstantChargeAttr").some(attr => attr.weatherTypes.includes(WeatherType.SANDSTORM))
+        ) {
+          instantCharge.value = true;
+        }
+      })
       .build(),
     new AbBuilder(AbilityId.PRESSURE, 3)
       .attr(IncreasePpAbAttr)
@@ -7093,6 +7252,7 @@ export function initAbilities() {
     new AbBuilder(AbilityId.DROUGHT, 3)
       .attr(PostSummonWeatherChangeAbAttr, WeatherType.SUNNY)
       .attr(PostBiomeChangeWeatherChangeAbAttr, WeatherType.SUNNY)
+      .attr(AiMovegenMoveStatsAbAttr, draughtAiMovegenEffect)
       .build(),
     new AbBuilder(AbilityId.ARENA_TRAP, 3)
       .attr(ArenaTrapAbAttr, (_user, target) => target.isGrounded())
@@ -7185,6 +7345,9 @@ export function initAbilities() {
       .build(),
     new AbBuilder(AbilityId.SKILL_LINK, 4)
       .attr(MaxMultiHitAbAttr)
+      .attr(AiMovegenMoveStatsAbAttr, ({maxMultiHit}: AiMovegenMoveStatsAbAttrParams) => {
+        maxMultiHit.value = true;
+      })
       .build(),
     new AbBuilder(AbilityId.HYDRATION, 4)
       .attr(PostTurnResetStatusAbAttr)
@@ -7283,6 +7446,25 @@ export function initAbilities() {
     new AbBuilder(AbilityId.SNOW_WARNING, 4)
       .attr(PostSummonWeatherChangeAbAttr, WeatherType.SNOW)
       .attr(PostBiomeChangeWeatherChangeAbAttr, WeatherType.SNOW)
+      .attr(AiMovegenMoveStatsAbAttr, ({ move, powerMult, accMult, instantCharge }: AiMovegenMoveStatsAbAttrParams) => {
+        if (move.id === MoveId.WEATHER_BALL) {
+          // double power in addition to weather boost
+          powerMult.value *= 2;
+          return;
+        }
+        if (move.hasAttr("BlizzardAccuracyAttr")) {
+          accMult.value = Number.POSITIVE_INFINITY;
+        }
+        if (move.hasAttr("AntiSunlightPowerDecreaseAttr")) {
+          powerMult.value *= 0.5;
+        }
+        if (
+          move.isChargingMove()
+          && move.getChargeAttrs("WeatherInstantChargeAttr").some(attr => attr.weatherTypes.includes(WeatherType.SNOW))
+        ) {
+          instantCharge.value = true;
+        }
+      })
       .build(),
     new AbBuilder(AbilityId.HONEY_GATHER, 4)
       .attr(MoneyAbAttr)
@@ -7472,9 +7654,9 @@ export function initAbilities() {
       .attr(ChangeMovePriorityAbAttr, (_pokemon, move: Move) => move.category === MoveCategory.STATUS, 1)
       .build(),
     new AbBuilder(AbilityId.SAND_FORCE, 5)
-      .attr(MoveTypePowerBoostAbAttr, PokemonType.ROCK, 1.3)
-      .attr(MoveTypePowerBoostAbAttr, PokemonType.GROUND, 1.3)
-      .attr(MoveTypePowerBoostAbAttr, PokemonType.STEEL, 1.3)
+      .attr(MoveTypePowerBoostAbAttr, PokemonType.ROCK, 1.3, true)
+      .attr(MoveTypePowerBoostAbAttr, PokemonType.GROUND, 1.3, true)
+      .attr(MoveTypePowerBoostAbAttr, PokemonType.STEEL, 1.3, true)
       .attr(BlockWeatherDamageAttr, WeatherType.SANDSTORM)
       .condition(getWeatherCondition(WeatherType.SANDSTORM))
       .build(),
@@ -7495,6 +7677,7 @@ export function initAbilities() {
     new AbBuilder(AbilityId.VICTORY_STAR, 5)
       .attr(StatMultiplierAbAttr, Stat.ACC, 1.1)
       .attr(AllyStatMultiplierAbAttr, Stat.ACC, 1.1, false)
+      .attr(AiMovegenMoveStatsAbAttr, ({accMult}) => { accMult.value *= 1.1})
       .build(),
     new AbBuilder(AbilityId.TURBOBLAZE, 5)
       .attr(PostSummonMessageAbAttr, (pokemon: Pokemon) => i18next.t("abilityTriggers:postSummonTurboblaze", { pokemonNameWithAffix: getPokemonNameWithAffix(pokemon) }))
@@ -7623,12 +7806,29 @@ export function initAbilities() {
       .attr(PostSummonWeatherChangeAbAttr, WeatherType.HEAVY_RAIN)
       .attr(PostBiomeChangeWeatherChangeAbAttr, WeatherType.HEAVY_RAIN)
       .attr(PreLeaveFieldClearWeatherAbAttr)
+      .attr(AiMovegenMoveStatsAbAttr, (params) => {
+        // hardcode fire type move as having 0 power
+        if (params.move.type === PokemonType.FIRE) {
+          params.powerMult.value *= 0;
+        } else {
+          drizzleAiMovegenEffect(params);
+        }
+      })
       .bypassFaint()
       .build(),
     new AbBuilder(AbilityId.DESOLATE_LAND, 6)
       .attr(PostSummonWeatherChangeAbAttr, WeatherType.HARSH_SUN)
       .attr(PostBiomeChangeWeatherChangeAbAttr, WeatherType.HARSH_SUN)
       .attr(PreLeaveFieldClearWeatherAbAttr)
+      .attr(AiMovegenMoveStatsAbAttr, (params) => {
+        // hardcode fire type move as having 0 power
+        if (params.move.type === PokemonType.WATER) {
+          params.powerMult.value *= 0;
+        } else {
+          draughtAiMovegenEffect(params);
+        }
+
+      })
       .bypassFaint()
       .build(),
     new AbBuilder(AbilityId.DELTA_STREAM, 6)
@@ -7840,18 +8040,34 @@ export function initAbilities() {
     new AbBuilder(AbilityId.ELECTRIC_SURGE, 7)
       .attr(PostSummonTerrainChangeAbAttr, TerrainType.ELECTRIC)
       .attr(PostBiomeChangeTerrainChangeAbAttr, TerrainType.ELECTRIC)
+      .attr(SummonTerrainAiMovegenMoveStatsAbAttr, PokemonType.ELECTRIC, [MoveId.RISING_VOLTAGE, 2])
       .build(),
     new AbBuilder(AbilityId.PSYCHIC_SURGE, 7)
       .attr(PostSummonTerrainChangeAbAttr, TerrainType.PSYCHIC)
       .attr(PostBiomeChangeTerrainChangeAbAttr, TerrainType.PSYCHIC)
+      .attr(SummonTerrainAiMovegenMoveStatsAbAttr, PokemonType.PSYCHIC, [MoveId.EXPANDING_FORCE, 1.5])
       .build(),
     new AbBuilder(AbilityId.MISTY_SURGE, 7)
       .attr(PostSummonTerrainChangeAbAttr, TerrainType.MISTY)
       .attr(PostBiomeChangeTerrainChangeAbAttr, TerrainType.MISTY)
+      .attr(AiMovegenMoveStatsAbAttr, ({pokemon, move, powerMult}) => {
+        if (move.type === PokemonType.DRAGON) {
+          powerMult.value *= 0.5;
+        }
+        if (pokemon.hasAbility(AbilityId.LEVITATE) || pokemon.isOfType(PokemonType.FLYING)) {
+          return;
+        }
+        if (move.id === MoveId.MISTY_EXPLOSION) {
+          powerMult.value *= 1.5;
+        } else if (move.id === MoveId.TERRAIN_PULSE) {
+          powerMult.value *= 1.5;
+        }
+      })
       .build(),
     new AbBuilder(AbilityId.GRASSY_SURGE, 7)
       .attr(PostSummonTerrainChangeAbAttr, TerrainType.GRASSY)
       .attr(PostBiomeChangeTerrainChangeAbAttr, TerrainType.GRASSY)
+      .attr(SummonTerrainAiMovegenMoveStatsAbAttr, PokemonType.GRASS)
       .build(),
     new AbBuilder(AbilityId.FULL_METAL_BODY, 7)
       .attr(ProtectStatAbAttr)
