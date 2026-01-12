@@ -1,3 +1,9 @@
+/*
+ * SPDX-Copyright-Text: 2024-2026 Pagefault Games
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 import { applyAbAttrs } from "#abilities/apply-ab-attrs";
 import type { BattleScene } from "#app/battle-scene";
 import { globalScene } from "#app/global-scene";
@@ -2998,7 +3004,7 @@ export class DownloadAbAttr extends PostSummonAbAttr {
 }
 
 export class PostSummonWeatherChangeAbAttr extends PostSummonAbAttr {
-  private readonly weatherType: WeatherType;
+  public readonly weatherType: WeatherType;
 
   constructor(weatherType: WeatherType) {
     super();
