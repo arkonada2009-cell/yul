@@ -3,7 +3,7 @@
  */
 
 import type { AbAttr } from "#abilities/ability";
-import type { NegativeInfinity, PositiveInfinity, IsEqual } from "type-fest";
+import type { IsEqual, NegativeInfinity, PositiveInfinity } from "type-fest";
 
 /**
  * Exactly matches the type of the argument, preventing adding additional properties.

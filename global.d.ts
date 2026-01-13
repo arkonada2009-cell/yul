@@ -1,18 +1,7 @@
-import { PokeballCounts } from "#app/battle-scene";
-import { PokeballType } from "#enums/pokeball";
 import type { Stringable, Stringify, Unstringify } from "#types/strings";
 import type { AnyFn } from "#types/type-helpers";
-import { StringifyOptions } from "@vitest/utils";
 import type { SetupServerApi } from "msw/node";
-import type {
-  AbstractConstructor,
-  Entries,
-  IsEqual,
-  OmitIndexSignature,
-  Tagged,
-  TupleOf,
-  UnionToTuple,
-} from "type-fest";
+import type { Tagged } from "type-fest";
 
 // #region Object-related types
 /**
