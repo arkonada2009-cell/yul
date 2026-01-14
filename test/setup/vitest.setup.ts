@@ -5,7 +5,6 @@ import { PromptHandler } from "#test/test-utils/helpers/prompt-handler";
 import { MockConsole } from "#test/test-utils/mocks/mock-console/mock-console";
 import { logTestEnd, logTestStart } from "#test/test-utils/setup/test-end-log";
 import { initTests } from "#test/test-utils/test-file-initialization";
-import chalk from "chalk";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 
 //#region Mocking
@@ -29,7 +28,6 @@ vi.mock(import("#app/overrides"), async importOriginal => {
  * Do NOT try to put any of this code into external functions, it won't work as it's elevated during runtime.
  */
 vi.mock(import("i18next"), async importOriginal => {
-  console.log("Mocking i18next");
   const { setupServer } = await import("msw/node");
   const { http, HttpResponse } = await import("msw");
 
@@ -54,7 +52,6 @@ vi.mock(import("i18next"), async importOriginal => {
     }),
   );
   global.server.listen({ onUnhandledRequest: "error" });
-  console.log("i18n MSW server listening!");
 
   return await importOriginal();
 });
@@ -70,7 +67,6 @@ beforeAll(() => {
 afterAll(() => {
   global.server.close();
   MockConsole.printPostTestWarnings();
-  console.log(chalk.hex("#dfb8d8")("Closing i18n MSW server!"));
 });
 
 beforeEach(context => {

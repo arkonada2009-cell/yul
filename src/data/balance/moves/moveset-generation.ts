@@ -1,5 +1,6 @@
 /*
- * SPDX-Copyright-Text: 2025 Pagefault Games
+ * SPDX-FileCopyrightText: 2025-2026 Pagefault Games
+ * SPDX-FileContributor: SirzBenjie
  *
  * SPDX-License-Identifier: AGPL-3.0-only
  */
@@ -31,7 +32,10 @@
  * @module
  */
 
+import type { LEVEL_BASED_DENYLIST } from "#balance/moves/forbidden-moves";
+import type { FORCED_SIGNATURE_MOVES } from "#balance/moves/signature-moves";
 import { MoveId } from "#enums/move-id";
+import type { IntRange } from "type-fest";
 
 
 //#region Constants
@@ -56,6 +60,13 @@ export const EGG_MOVE_LEVEL_REQUIREMENT = 60;
 /** Below this level, Pokémon will be unable to generate with rare egg moves */
 export const RARE_EGG_MOVE_LEVEL_REQUIREMENT = 170;
 
+/**The rate, out of 100, for {@link FORCED_SIGNATURE_MOVES | forced signature moves} to be generated. */
+export const FORCED_SIGNATURE_MOVE_CHANCE = 60 satisfies IntRange<1, 100>; // 1 in X chance
+
+/** The level threshold above which moves in the {@linkcode LEVEL_BASED_DENYLIST} are prevented from spawning */
+export const LEVEL_BASED_DENYLIST_THRESHOLD = 70;
+
+
 // Note: Not exported, only for use with `getMaxTmCount
 /** Below this level, Pokémon will be unable to generate with any TMs */
 const ONE_TM_THRESHOLD = 25;
@@ -72,7 +83,7 @@ const ONE_EGG_MOVE_THRESHOLD = 80;
 const TWO_EGG_MOVE_THRESHOLD = 121;
 /** Below this level, Pokémon will generate with at most 2 egg moves */
 const THREE_EGG_MOVE_THRESHOLD = 161;
-/** Above this level, Pokémon will generate with at most 3 egg moves */
+/** Below this level, Pokémon will generate with at most 3 egg moves */
 const FOUR_EGG_MOVE_THRESHOLD = 201;
 
 
@@ -110,6 +121,9 @@ export const ULTRA_TM_MOVESET_WEIGHT = 18;
  */
 export const BASE_LEVEL_WEIGHT_OFFSET = 20;
 
+/** The bp threshold for considering a level 1 move as a "move reminder" */
+export const EVO_MOVE_BP_THRESHOLD = 70;
+
 /**
  * The maximum weight an egg move can ever have
  * @remarks
@@ -142,7 +156,7 @@ export const BOSS_EXTRA_WEIGHT_MULTIPLIER = 0.4;
 
 
 /**
- * Set of moves that should be blacklisted from the forced STAB during moveset generation
+ * Set of moves that should be excluded from the forced STAB during moveset generation
  *
  * @remarks
  * During moveset generation, trainer pokemon attempt to force their pokemon to generate with STAB
@@ -193,6 +207,9 @@ export const STAB_BLACKLIST: ReadonlySet<MoveId> = new Set([
   MoveId.SUPER_FANG,
   MoveId.SYNCHRONOISE,
   MoveId.UPPER_HAND,
+  // Moves that always change type.
+  MoveId.NATURE_POWER,
+  MoveId.HIDDEN_POWER,
 ]);
 
 //#endregion Constants
@@ -235,3 +252,6 @@ export function getMaxEggMoveCount(level: number): number {
   }
   return 4;
 }
+
+
+
